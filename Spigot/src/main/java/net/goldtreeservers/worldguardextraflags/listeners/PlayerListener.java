@@ -18,6 +18,7 @@ import org.bukkit.event.player.PlayerGameModeChangeEvent;
 import org.bukkit.event.player.PlayerItemConsumeEvent;
 import org.bukkit.event.player.PlayerItemDamageEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerRespawnEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.inventory.meta.ItemMeta;
@@ -34,6 +35,7 @@ import com.sk89q.worldguard.session.Session;
 import lombok.RequiredArgsConstructor;
 import net.goldtreeservers.worldguardextraflags.WorldGuardExtraFlagsPlugin;
 import net.goldtreeservers.worldguardextraflags.flags.Flags;
+import net.goldtreeservers.worldguardextraflags.respawn.DeathLocationCache;
 import net.goldtreeservers.worldguardextraflags.wg.WorldGuardUtils;
 import net.goldtreeservers.worldguardextraflags.wg.handlers.FlyFlagHandler;
 import net.goldtreeservers.worldguardextraflags.wg.handlers.GiveEffectsFlagHandler;
@@ -49,6 +51,7 @@ public class PlayerListener implements Listener
 	private final WorldGuardPlugin worldGuardPlugin;
 	private final RegionContainer regionContainer;
 	private final SessionManager sessionManager;
+	private final DeathLocationCache<Location> deathLocations = new DeathLocationCache<>();
 	
 	@EventHandler(priority = EventPriority.MONITOR)
 	public void onPlayerTeleportEvent(PlayerTeleportEvent event)
@@ -64,6 +67,7 @@ public class PlayerListener implements Listener
 		Player player = event.getEntity();
 
 		LocalPlayer localPlayer = this.worldGuardPlugin.wrapPlayer(player);
+		this.deathLocations.record(player.getUniqueId(), localPlayer.getLocation());
 		ApplicableRegionSet regions = this.regionContainer.createQuery().getApplicableRegions(localPlayer.getLocation());
 		
 		Boolean keepInventory = regions.queryValue(localPlayer, Flags.KEEP_INVENTORY);
@@ -110,17 +114,24 @@ public class PlayerListener implements Listener
 		}
 	}
 
-	@EventHandler(ignoreCancelled = true)
+	@EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
 	public void onPlayerRespawnEvent(PlayerRespawnEvent event)
 	{
 		Player player = event.getPlayer();
 		LocalPlayer localPlayer = this.worldGuardPlugin.wrapPlayer(player);
-		
-		Location respawnLocation = this.regionContainer.createQuery().queryValue(localPlayer.getLocation(), localPlayer, Flags.RESPAWN_LOCATION);
+
+		Location queryLocation = this.deathLocations.consumeOrDefault(player.getUniqueId(), localPlayer.getLocation());
+		Location respawnLocation = this.regionContainer.createQuery().queryValue(queryLocation, localPlayer, Flags.RESPAWN_LOCATION);
 		if (respawnLocation != null)
 		{
 			event.setRespawnLocation(BukkitAdapter.adapt(respawnLocation));
 		}
+	}
+
+	@EventHandler
+	public void onPlayerQuitEvent(PlayerQuitEvent event)
+	{
+		this.deathLocations.clear(event.getPlayer().getUniqueId());
 	}
 	
 	@EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
